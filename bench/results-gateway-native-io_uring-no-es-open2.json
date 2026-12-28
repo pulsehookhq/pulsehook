@@ -1,0 +1,86 @@
+{
+  "meta": {
+    "label": "native-io_uring-no-es-open2",
+    "ingress": {
+      "mode": "native",
+      "backend": "io_uring",
+      "port": 8080,
+      "threads": 1,
+      "state": "running",
+      "inflight": 0,
+      "bufferBytesUsed": 0,
+      "bufferBytesLimit": 67108864,
+      "connectionsActive": 0,
+      "requestsTotal": 3096,
+      "requestsDispatched": 3095,
+      "overloaded": 0,
+      "appTimeouts": 0,
+      "parseErrors": {
+        "framing": 0,
+        "smuggling": 0,
+        "limit": 0,
+        "timeout": 0,
+        "json": 0,
+        "contentType": 0,
+        "route": 0
+      }
+    },
+    "database": "postgresql",
+    "bytes": 1024,
+    "seconds": 30,
+    "date": "2026-09-18T20:39:29.445Z"
+  },
+  "open": {
+    "generator": "open-loop",
+    "target_rate": 20,
+    "achieved_rate": 20.01067852249956,
+    "statuses": {
+      "202": 600
+    },
+    "samples": 600,
+    "p50_ms": 29.130751,
+    "p95_ms": 45.187071,
+    "p99_ms": 59.539455,
+    "p999_ms": 73.400319,
+    "max_ms": 74.055679
+  },
+  "closed": null,
+  "stages": {
+    "lookup": {
+      "count": 600,
+      "mean_ms": 5.593326413333439,
+      "p50_ms_est": 5.733532934131737,
+      "p99_ms_est": 19.000000000000004
+    },
+    "verify": {
+      "count": 600,
+      "mean_ms": 0.3862089849999843,
+      "p50_ms_est": 0.3792079207920792,
+      "p99_ms_est": 2.2
+    },
+    "idempotency": {
+      "count": 600,
+      "mean_ms": 0.5797680599999803,
+      "p50_ms_est": 0.5813253012048193,
+      "p99_ms_est": 2.2
+    },
+    "encrypt": {
+      "count": 600,
+      "mean_ms": 0.3520600916666912,
+      "p50_ms_est": 0.3546380090497737,
+      "p99_ms_est": 2.2187500000000004
+    },
+    "persist": {
+      "count": 600,
+      "mean_ms": 9.585532795000564,
+      "p50_ms_est": 8.472222222222221,
+      "p99_ms_est": 24.464285714285715
+    },
+    "enqueue": {
+      "count": 600,
+      "mean_ms": 4.444359890000058,
+      "p50_ms_est": 4.0432098765432105,
+      "p99_ms_est": 10
+    }
+  }
+}

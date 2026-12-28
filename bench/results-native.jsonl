@@ -1,0 +1,10 @@
+{"name":"router: match ingest route","bytes":58,"samples":1000000,"p50_ns":178,"p95_ns":335,"p99_ns":411,"p999_ns":598,"mean_ns":202,"max_ns":55726,"mib_per_s_at_p50":310.7}
+{"name":"llhttp: full request, one feed (1KiB)","bytes":1505,"samples":200000,"p50_ns":4204,"p95_ns":4450,"p99_ns":8892,"p999_ns":16788,"mean_ns":4360,"max_ns":87649,"mib_per_s_at_p50":341.4}
+{"name":"llhttp: full request, 1460 B segments (1KiB)","bytes":1505,"samples":200000,"p50_ns":4351,"p95_ns":4554,"p99_ns":8583,"p999_ns":12989,"mean_ns":4484,"max_ns":71079,"mib_per_s_at_p50":329.9}
+{"name":"simdjson: validate + id/type hints (1KiB)","bytes":998,"samples":200000,"p50_ns":2422,"p95_ns":3808,"p99_ns":4911,"p999_ns":11222,"mean_ns":2561,"max_ns":39954,"mib_per_s_at_p50":393.0}
+{"name":"llhttp: full request, one feed (16KiB)","bytes":16833,"samples":30000,"p50_ns":4941,"p95_ns":5097,"p99_ns":10220,"p999_ns":19176,"mean_ns":5071,"max_ns":44860,"mib_per_s_at_p50":3249.0}
+{"name":"llhttp: full request, 1460 B segments (16KiB)","bytes":16833,"samples":30000,"p50_ns":5472,"p95_ns":5688,"p99_ns":11788,"p999_ns":19352,"mean_ns":5686,"max_ns":70791,"mib_per_s_at_p50":2933.7}
+{"name":"simdjson: validate + id/type hints (16KiB)","bytes":16324,"samples":30000,"p50_ns":38546,"p95_ns":57902,"p99_ns":69057,"p999_ns":85610,"mean_ns":40630,"max_ns":122547,"mib_per_s_at_p50":403.9}
+{"name":"llhttp: full request, one feed (256KiB)","bytes":262632,"samples":2000,"p50_ns":28683,"p95_ns":38875,"p99_ns":50525,"p999_ns":65860,"mean_ns":28910,"max_ns":139411,"mib_per_s_at_p50":8732.2}
+{"name":"llhttp: full request, 1460 B segments (256KiB)","bytes":262632,"samples":2000,"p50_ns":32837,"p95_ns":51632,"p99_ns":59470,"p999_ns":74308,"mean_ns":35365,"max_ns":77619,"mib_per_s_at_p50":7627.5}
+{"name":"simdjson: validate + id/type hints (256KiB)","bytes":262122,"samples":2000,"p50_ns":631851,"p95_ns":923911,"p99_ns":1056584,"p999_ns":1373599,"mean_ns":675035,"max_ns":1440733,"mib_per_s_at_p50":395.6}

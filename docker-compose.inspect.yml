@@ -1,0 +1,33 @@
+# Opt-in, LOCAL DEVELOPMENT ONLY: publishes PostgreSQL, Redis and MongoDB on the
+# loopback interface, so tools on this machine (DBeaver, RedisInsight, MongoDB
+# Compass, Prisma Studio, psql) can look inside the stack. Without this file all
+# three stay on the internal `data` network with no published ports.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.inspect.yml up -d
+#   # or keep it on for every command: add this line to .env
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.inspect.yml
+#
+# - The ports bind to 127.0.0.1 only; other machines can't reach them.
+# - The `inspect` network has IP masquerading disabled, so joining it gives the
+#   datastores no route to the internet.
+# - Redis and MongoDB have no password: while this file is in use, any process
+#   on this machine can read and change the queue or database. Never use it on
+#   a shared or production host.
+
+services:
+  postgres:
+    networks: [data, inspect]
+    ports: ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"]
+
+  redis:
+    networks: [data, inspect]
+    ports: ["127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"]
+
+  mongo:
+    networks: [data, inspect]
+    ports: ["127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"]
+
+networks:
+  inspect:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

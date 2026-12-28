@@ -1,0 +1,7 @@
+APOST /api/v1/webhooks/ingest/tenant-1?source=src-1 HTTP/1.1
+Host: gw.example.com
+Content-Type: application/json
+Content-Length: 28
+X-PulseHook-Signature: sha256=0123456789abcdef
+
+{"id":"evt_1","type":"t.x"}

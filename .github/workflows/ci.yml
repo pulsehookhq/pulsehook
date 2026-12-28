@@ -1,0 +1,264 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  # Fail (instead of skipping) the native ingress suites if the addon did not build.
+  PULSEHOOK_REQUIRE_NATIVE: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+  CHECKPOINT_DISABLE: "1"
+
+jobs:
+  quality:
+    name: install → lint → typecheck → unit test → build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: packages/crypto-rust
+
+      # cmake-js drives the C++ ingress build (packages/ingress-cpp).
+      - name: Native toolchain (cmake, ninja)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: No commercial words in the public tree (ADR-027)
+        run: pnpm check:words
+
+      - name: Build (Rust crypto via napi-rs, C++ ingress via cmake-js, TypeScript)
+        run: pnpm build
+
+      - name: Rust clippy (warnings are errors)
+        run: cargo clippy --manifest-path packages/crypto-rust/Cargo.toml --all-targets -- -D warnings
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck (sources and tests)
+        run: pnpm typecheck
+
+      - name: Rust tests
+        run: cargo test --manifest-path packages/crypto-rust/Cargo.toml
+
+      - name: Unit tests
+        run: pnpm test:unit
+
+      - name: Dependency audit (fails on critical advisories)
+        run: pnpm audit --prod --audit-level critical
+
+  secrets:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # The tracked tree only (squash merges put exactly a pull request's head tree on main); fixtures are allowlisted
+      # in .gitleaks.toml.
+      - name: No secrets in the tree
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.30.1 dir --no-banner --redact --config /repo/.gitleaks.toml /repo
+
+  integration:
+    name: integration + e2e (Testcontainers)
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: packages/crypto-rust
+
+      - name: Native toolchain (cmake, ninja)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      # Testcontainers starts real PostgreSQL, MongoDB (replica set) and Redis
+      # on the runner's Docker daemon — no mocked infrastructure.
+      - name: Pre-pull infrastructure images
+        run: |
+          docker pull postgres:16-alpine
+          docker pull mongo:7
+          docker pull redis:7-alpine
+
+      - name: Integration and end-to-end tests
+        run: pnpm test:integration
+
+  native:
+    name: C++ ingress — sanitizers (ASan+UBSan, TSan) + addon tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Native toolchain (cmake, ninja)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Kernel / io_uring availability (informational)
+        run: uname -r; cat /proc/sys/kernel/io_uring_disabled 2>/dev/null || echo "io_uring_disabled sysctl absent"
+
+      # The core (llhttp framing, routing, simdjson, budget, event loops, the
+      # protocol driver over real sockets) is pure C++ and runs standalone
+      # under both sanitizer configurations. Both io_uring and epoll backends
+      # are exercised when the kernel allows io_uring; epoll always.
+      - name: ASan + UBSan
+        working-directory: packages/ingress-cpp
+        run: |
+          cmake --preset asan-ubsan
+          cmake --build --preset asan-ubsan
+          ctest --preset asan-ubsan --output-on-failure
+
+      - name: TSan
+        working-directory: packages/ingress-cpp
+        run: |
+          cmake --preset tsan
+          cmake --build --preset tsan
+          ctest --preset tsan --output-on-failure
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the Node-API addon
+        run: pnpm --filter @pulsehook/ingress-cpp build
+
+      - name: Addon tests over raw TCP (lifecycle, limits, backpressure, both backends)
+        run: pnpm --filter @pulsehook/ingress-cpp test:unit
+
+  fuzz:
+    name: C++ ingress — libFuzzer (HTTP framing, JSON inspection)
+    # Pinned so the clang/libFuzzer packages below exist (clang 18 on 24.04).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      FUZZ_SECONDS: "240"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain (clang, libFuzzer runtime, cmake, ninja)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev cmake ninja-build
+
+      # The corpus grows across runs, so each run starts where the last one
+      # stopped instead of from the seeds alone.
+      - name: Restore fuzz corpus
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/ingress-cpp/build/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      - name: Build fuzz targets (libFuzzer + ASan + UBSan)
+        working-directory: packages/ingress-cpp
+        run: |
+          cmake --preset fuzz
+          cmake --build --preset fuzz
+
+      - name: Fuzz the HTTP request path (framing, smuggling rules, limits, routing)
+        working-directory: packages/ingress-cpp
+        run: |
+          mkdir -p build/fuzz/corpus/http build/fuzz/artifacts
+          ./build/fuzz/http_request_fuzz -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 \
+            -dict=fuzz/http.dict -artifact_prefix=build/fuzz/artifacts/ -print_final_stats=1 \
+            build/fuzz/corpus/http fuzz/corpus/http
+
+      - name: Fuzz the JSON inspector
+        working-directory: packages/ingress-cpp
+        run: |
+          mkdir -p build/fuzz/corpus/json build/fuzz/artifacts
+          ./build/fuzz/json_inspector_fuzz -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 \
+            -artifact_prefix=build/fuzz/artifacts/ -print_final_stats=1 \
+            build/fuzz/corpus/json fuzz/corpus/json
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-artifacts
+          path: packages/ingress-cpp/build/fuzz/artifacts/
+          if-no-files-found: ignore
+
+  docker:
+    name: docker images
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3 # exposes the GHA cache credentials to the buildx CLI
+
+      # One shared GHA layer cache: the targets share the heavy `build` stage
+      # (rustup, cmake addon, turbo build), so warm runs skip it entirely.
+      - name: Build api, worker, dashboard and migrate images
+        run: |
+          for target in api worker dashboard migrate; do
+            docker buildx build --target "$target" --tag "pulsehook/$target:ci" --load \
+              --cache-from type=gha,scope=images \
+              --cache-to type=gha,mode=max,scope=images .
+          done
+
+      - name: Validate compose file (io_uring seccomp profile and builtin fallback)
+        env:
+          POSTGRES_PASSWORD: ci
+          ADMIN_API_KEY: ci-admin-key-0123456789abcdef0123456789
+          ENCRYPTION_KEY_CURRENT: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          DASHBOARD_SESSION_SECRET: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        run: |
+          docker compose config --quiet
+          API_SECCOMP_PROFILE=builtin docker compose config --quiet
+          python3 -c "import json; json.load(open('docker/seccomp-io-uring.json'))"

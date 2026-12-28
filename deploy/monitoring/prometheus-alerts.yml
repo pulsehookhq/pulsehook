@@ -1,0 +1,191 @@
+# Prometheus alert rules for PulseHook.
+#
+# Scrape the API (port 3000) and the worker (port 9464) at /metrics with the
+# bearer token from METRICS_AUTH_TOKEN, under job names `pulsehook-api` and
+# `pulsehook-worker`. Check with:
+#   promtool check rules deploy/monitoring/prometheus-alerts.yml
+#   promtool test rules deploy/monitoring/prometheus-alerts.test.yml
+#
+# Thresholds are starting points; tune them against a load test on the target
+# host. Delivery is at-least-once, so a retry is normal; the rules below look
+# for sustained failure, not single events.
+
+groups:
+  - name: pulsehook-availability
+    rules:
+      - alert: PulseHookTargetDown
+        expr: up{job=~"pulsehook-(api|worker)"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} {{ $labels.instance }} cannot be scraped"
+          description: "The process is down, or /metrics refuses the token. The API and worker /ready endpoints show which dependency is failing."
+
+      - alert: PulseHookInfrastructureErrors
+        expr: sum by (component) (rate(pulsehook_infrastructure_errors_total[5m])) > 0.1
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Errors talking to {{ $labels.component }}"
+          description: "database, redis or bullmq is failing. Ingestion returns 503 while a dependency write fails."
+
+      - alert: PulseHookRateLimiterDegraded
+        expr: sum(rate(pulsehook_rate_limiter_degraded_total[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Rate limiting is failing open"
+          description: "Redis was unavailable, so rate-limit decisions were made without it."
+
+  - name: pulsehook-ingress
+    rules:
+      - alert: PulseHookIngressOverloaded
+        expr: sum(rate(pulsehook_ingress_requests_total{result="overloaded"}[5m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The native ingress is shedding load with 503"
+          description: "INGRESS_MAX_INFLIGHT is reached: the database or Redis is the bottleneck, or traffic exceeds capacity."
+
+      - alert: PulseHookIngressServerErrors
+        expr: |
+          sum(rate(pulsehook_ingress_requests_total{result="server_error"}[5m]))
+            / clamp_min(sum(rate(pulsehook_ingress_requests_total[5m])), 1) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "More than 2% of webhooks fail with a 5xx"
+
+      - alert: PulseHookIngressFramingAttacks
+        expr: sum by (kind) (rate(pulsehook_ingress_parse_errors_total{kind=~"smuggling|framing"}[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Sustained {{ $labels.kind }} errors at the ingress"
+          description: "Usually a misbehaving client or an attack. Check the source addresses in the proxy logs."
+
+      - alert: PulseHookIngressBufferHigh
+        expr: max(pulsehook_ingress_buffer_bytes) > 200 * 1024 * 1024
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The ingress holds a lot of request bodies"
+          description: "Compare with INGRESS_BUFFER_BUDGET_BYTES; adjust this threshold to about 80% of it."
+
+      - alert: PulseHookIngressNotIoUring
+        expr: sum(pulsehook_ingress_backend_info{backend!="io_uring"}) > 0
+        for: 10m
+        labels: { severity: info }
+        annotations:
+          summary: "An API pod runs the {{ $labels.backend }} backend"
+          description: "Expected when io_uring is denied by seccomp or the kernel. Drop this rule if epoll is intended."
+
+  - name: pulsehook-delivery
+    rules:
+      - alert: PulseHookQueueBacklog
+        expr: max(pulsehook_queue_depth{state="waiting"}) > 1000
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 1000 deliveries waiting for 10 minutes"
+          description: "Scale the worker, or check for slow or failing targets."
+
+      - alert: PulseHookQueueFailedGrowing
+        expr: delta(pulsehook_queue_depth{state="failed"}[30m]) > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Failed jobs are accumulating in the queue"
+
+      - alert: PulseHookDeliveryFailureRatio
+        expr: |
+          sum(rate(pulsehook_delivery_total{outcome!="success"}[10m]))
+            / clamp_min(sum(rate(pulsehook_delivery_total[10m])), 0.01) > 0.5
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than half of delivery attempts fail"
+          description: "Look at pulsehook_delivery_failures_total by category: a broad failure points at PulseHook, a narrow one at a target."
+
+      - alert: PulseHookDlqGrowth
+        expr: sum(increase(pulsehook_dlq_total[1h])) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "Events are reaching the dead-letter queue"
+          description: "Inspect the DLQ by reason in the console and replay once the target is healthy."
+
+      - alert: PulseHookCircuitBreakersOpening
+        expr: sum(increase(pulsehook_circuit_breaker_open_total[15m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "Several target circuit breakers opened in 15 minutes"
+
+      - alert: PulseHookSsrfBlocked
+        expr: sum by (stage) (increase(pulsehook_ssrf_blocked_total[15m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "Outbound requests blocked by the SSRF policy ({{ $labels.stage }})"
+          description: "A tenant configured a target that resolves to a private or reserved address, or attempted a rebinding."
+
+  - name: pulsehook-outbox
+    rules:
+      - alert: PulseHookOutboxPublishFailing
+        expr: sum(rate(pulsehook_outbox_publish_failures_total[5m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "The outbox cannot publish to the queue"
+          description: "Events are stored but not queued. The publisher retries, so nothing is lost, but delivery is delayed."
+
+      - alert: PulseHookOutboxPublisherStalled
+        expr: |
+          sum(increase(pulsehook_worker_jobs_total{job_name="event.outbox-publish"}[10m])) == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "The outbox publish job has not run in 10 minutes"
+          description: "No worker is running the scheduler, or Redis is unreachable from the workers."
+
+  # Needs redis_exporter (https://github.com/oliver006/redis_exporter), which
+  # this repository does not ship. Remove the group if you monitor Redis
+  # another way. Redis must run with maxmemory-policy noeviction.
+  - name: pulsehook-redis
+    rules:
+      - alert: PulseHookRedisMemoryHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8 and redis_memory_max_bytes > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis uses more than 80% of its memory limit"
+          description: "With noeviction a full Redis fails writes, so ingestion returns 503."
+
+  # Needs node_exporter's textfile collector, which this repository does not
+  # ship, reading the files that scripts/backup-postgres.sh and
+  # scripts/restore-check.sh write (BACKUP_METRICS_FILE,
+  # RESTORE_CHECK_METRICS_FILE; see deploy/backup/). Remove the group if backups
+  # are watched another way, for example on a managed database.
+  - name: pulsehook-backups
+    rules:
+      - alert: PulseHookBackupStale
+        expr: time() - pulsehook_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "No complete backup in the last 26 hours"
+          description: "The nightly dump, its check or the off-host copy failed. journalctl -u pulsehook-backup.service shows which."
+
+      - alert: PulseHookBackupMissing
+        expr: absent(pulsehook_backup_last_success_timestamp_seconds)
+        for: 26h
+        labels: { severity: warning }
+        annotations:
+          summary: "No backup has been recorded"
+          description: "The backup timer never completed a run, or node_exporter does not read BACKUP_METRICS_FILE."
+
+      - alert: PulseHookRestoreCheckStale
+        expr: time() - pulsehook_restore_check_last_success_timestamp_seconds > 35 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "No restore check has passed in 35 days"
+          description: "The newest backup has not been proven to restore and decrypt. journalctl -u pulsehook-restore-check.service shows why."

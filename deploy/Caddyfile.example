@@ -1,0 +1,21 @@
+# TLS in front of docker-compose.prod.yml, with Caddy on the same host
+# (automatic certificates). Replace the host names with yours.
+
+# Webhook ingress. The ingress accepts at most MAX_PAYLOAD_BYTES (1 MiB by
+# default) and speaks HTTP/1.1 upstream, which Caddy uses by default.
+hooks.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Operator console.
+app.example.com {
+	reverse_proxy 127.0.0.1:3001
+}
+
+# Management API, only if API-key clients call it directly. /metrics stays
+# private: scrape it from the host (it also needs METRICS_AUTH_TOKEN).
+api.example.com {
+	@metrics path /metrics
+	respond @metrics 404
+	reverse_proxy 127.0.0.1:3000
+}

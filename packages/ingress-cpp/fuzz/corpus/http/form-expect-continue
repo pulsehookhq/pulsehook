@@ -1,0 +1,7 @@
+DPOST /api/v1/webhooks/ingest/t1?source=s1 HTTP/1.1
+Host: gw
+Expect: 100-continue
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 7
+
+a=1&b=2

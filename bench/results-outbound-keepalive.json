@@ -1,0 +1,112 @@
+{
+  "node": "v22.23.2",
+  "cpus": "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz",
+  "requests": 300,
+  "concurrency": 8,
+  "results": [
+    {
+      "label": "http c=1 fresh",
+      "scheme": "http",
+      "pooled": false,
+      "concurrency": 1,
+      "requests": 300,
+      "connectionsOpened": 300,
+      "totalMs": 273,
+      "requestsPerSec": 1099,
+      "meanMs": 0.908,
+      "p50Ms": 0.845,
+      "p95Ms": 1.136
+    },
+    {
+      "label": "http c=1 pooled",
+      "scheme": "http",
+      "pooled": true,
+      "concurrency": 1,
+      "requests": 300,
+      "connectionsOpened": 0,
+      "totalMs": 96,
+      "requestsPerSec": 3134,
+      "meanMs": 0.318,
+      "p50Ms": 0.304,
+      "p95Ms": 0.369
+    },
+    {
+      "label": "http c=8 fresh",
+      "scheme": "http",
+      "pooled": false,
+      "concurrency": 8,
+      "requests": 300,
+      "connectionsOpened": 300,
+      "totalMs": 232,
+      "requestsPerSec": 1294,
+      "meanMs": 6.148,
+      "p50Ms": 5.987,
+      "p95Ms": 8.181
+    },
+    {
+      "label": "http c=8 pooled",
+      "scheme": "http",
+      "pooled": true,
+      "concurrency": 8,
+      "requests": 300,
+      "connectionsOpened": 2,
+      "totalMs": 75,
+      "requestsPerSec": 4019,
+      "meanMs": 1.972,
+      "p50Ms": 1.887,
+      "p95Ms": 2.577
+    },
+    {
+      "label": "https c=1 fresh",
+      "scheme": "https",
+      "pooled": false,
+      "concurrency": 1,
+      "requests": 300,
+      "connectionsOpened": 300,
+      "totalMs": 1046,
+      "requestsPerSec": 287,
+      "meanMs": 3.486,
+      "p50Ms": 3.295,
+      "p95Ms": 4.465
+    },
+    {
+      "label": "https c=1 pooled",
+      "scheme": "https",
+      "pooled": true,
+      "concurrency": 1,
+      "requests": 300,
+      "connectionsOpened": 0,
+      "totalMs": 97,
+      "requestsPerSec": 3095,
+      "meanMs": 0.322,
+      "p50Ms": 0.278,
+      "p95Ms": 0.399
+    },
+    {
+      "label": "https c=8 fresh",
+      "scheme": "https",
+      "pooled": false,
+      "concurrency": 8,
+      "requests": 300,
+      "connectionsOpened": 300,
+      "totalMs": 999,
+      "requestsPerSec": 300,
+      "meanMs": 26.506,
+      "p50Ms": 26.296,
+      "p95Ms": 29.426
+    },
+    {
+      "label": "https c=8 pooled",
+      "scheme": "https",
+      "pooled": true,
+      "concurrency": 8,
+      "requests": 300,
+      "connectionsOpened": 2,
+      "totalMs": 73,
+      "requestsPerSec": 4084,
+      "meanMs": 1.943,
+      "p50Ms": 1.752,
+      "p95Ms": 3.977
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "meta": {
+    "label": "native-io_uring-node22-features-off",
+    "ingress": {
+      "mode": "native",
+      "backend": "io_uring",
+      "port": 8080,
+      "threads": 1,
+      "state": "running",
+      "inflight": 0,
+      "bufferBytesUsed": 0,
+      "bufferBytesLimit": 67108864,
+      "connectionsActive": 0,
+      "requestsTotal": 0,
+      "requestsDispatched": 0,
+      "overloaded": 0,
+      "appTimeouts": 0,
+      "staleResponses": 0,
+      "parseErrors": {
+        "framing": 0,
+        "smuggling": 0,
+        "limit": 0,
+        "timeout": 0,
+        "json": 0,
+        "contentType": 0,
+        "route": 0
+      }
+    },
+    "database": "postgresql",
+    "bytes": 1024,
+    "seconds": 30,
+    "date": "2026-09-23T22:35:08.592Z"
+  },
+  "open": {
+    "generator": "open-loop",
+    "target_rate": 20,
+    "achieved_rate": 20.023414644223298,
+    "statuses": {
+      "202": 600
+    },
+    "samples": 600,
+    "p50_ms": 15.147007,
+    "p95_ms": 17.629183,
+    "p99_ms": 19.005439,
+    "p999_ms": 28.295167,
+    "max_ms": 56.131583
+  },
+  "closed": {
+    "generator": "closed-loop",
+    "conns": 16,
+    "achieved_rate": 159.30364958046343,
+    "statuses": {
+      "202": 4785
+    },
+    "samples": 4785,
+    "p50_ms": 96.927743,
+    "p95_ms": 132.644863,
+    "p99_ms": 150.863871,
+    "p999_ms": 171.442175,
+    "max_ms": 191.234047
+  },
+  "stages": {
+    "policy": {
+      "count": 5385,
+      "mean_ms": 0.039837677251624744,
+      "p50_ms_est": 0.050336511497476165,
+      "p99_ms_est": 0.09966629276500281
+    },
+    "lookup": {
+      "count": 5385,
+      "mean_ms": 10.370500355246016,
+      "p50_ms_est": 9.713862289101687,
+      "p99_ms_est": 34.22468354430369
+    },
+    "verify": {
+      "count": 5385,
+      "mean_ms": 3.547351713277609,
+      "p50_ms_est": 3.537018255578093,
+      "p99_ms_est": 11.309322033898212
+    },
+    "idempotency": {
+      "count": 5385,
+      "mean_ms": 3.264062057195904,
+      "p50_ms_est": 2.7957077326343382,
+      "p99_ms_est": 10.57589285714276
+    },
+    "quota": {
+      "count": 5385,
+      "mean_ms": 0.6693878228412264,
+      "p50_ms_est": 0.5763888888888888,
+      "p99_ms_est": 3.8071808510638205
+    },
+    "encrypt": {
+      "count": 5385,
+      "mean_ms": 2.879570286536686,
+      "p50_ms_est": 2.8143680614859097,
+      "p99_ms_est": 9.721645367412139
+    },
+    "persist": {
+      "count": 5385,
+      "mean_ms": 34.83568441225624,
+      "p50_ms_est": 36.9675279329609,
+      "p99_ms_est": 94.25166297117512
+    },
+    "enqueue": {
+      "count": 5385,
+      "mean_ms": 15.198723177530196,
+      "p50_ms_est": 16.5975788701394,
+      "p99_ms_est": 47.54857512953366
+    }
+  }
+}

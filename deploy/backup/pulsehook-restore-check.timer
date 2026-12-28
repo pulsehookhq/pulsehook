@@ -1,0 +1,11 @@
+# Starts pulsehook-restore-check.service on the first of every month, after
+# that night's backup. Also run it after every encryption key rotation.
+[Unit]
+Description=Monthly PulseHook restore check
+
+[Timer]
+OnCalendar=*-*-01 04:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

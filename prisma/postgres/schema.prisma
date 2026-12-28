@@ -1,0 +1,361 @@
+// PostgreSQL schema for PulseHook's Postgres storage adapter (packages/storage).
+// This is the ONLY Prisma schema in the repo and it targets PostgreSQL exclusively
+// — see docs/architecture.md ADR-008 for why MongoDB uses a wholly separate
+// Mongoose-based adapter instead of one Prisma schema switching providers.
+
+generator client {
+  provider      = "prisma-client-js"
+  // Generated at packages/storage/generated (outside src/ and dist/, at the
+  // same relative depth from both, so compiled code resolves it too) so its `@prisma/client` runtime
+  // dependency resolves through that package's own node_modules under
+  // pnpm's strict (non-hoisted) workspace layout, without needing
+  // repo-root-level dependencies for a package-owned concern.
+  output        = "../../packages/storage/generated/postgres-client"
+  binaryTargets = ["native", "debian-openssl-3.0.x", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantStatus {
+  active
+  suspended
+  deleted
+}
+
+/// A tenant is an organization: the control plane's customer record (ADR-018).
+model Tenant {
+  id           String       @id @default(cuid())
+  name         String
+  /// Unique URL handle (`/org/<slug>`); optional.
+  slug         String?      @unique
+  status       TenantStatus @default(active)
+  statusReason String?      @map("status_reason")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  webhookSources       WebhookSource[]
+  deliveryTargets      DeliveryTarget[]
+  events               Event[]
+  deadLetterEvents     DeadLetterEvent[]
+  projects             Project[]
+  apiKeys              ApiKey[]
+
+  @@index([createdAt])
+  @@map("tenants")
+}
+
+model WebhookSource {
+  id                String   @id @default(cuid())
+  tenantId          String   @map("tenant_id")
+  /// Project/environment scope; null = organization-wide (rows created before projects existed).
+  projectId         String?  @map("project_id")
+  environmentId     String?  @map("environment_id")
+  provider          String
+  name              String
+  active            Boolean  @default(true)
+  allowedEventTypes String[] @map("allowed_event_types")
+  /// AES-256-GCM envelope (EncryptionEnvelope JSON) — never plaintext (spec §5: "Never log raw signing secrets").
+  secretCiphertext  Json     @map("secret_ciphertext")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  events Event[]
+
+  @@index([tenantId])
+  @@index([tenantId, environmentId])
+  @@index([tenantId, createdAt])
+  @@map("webhook_sources")
+}
+
+enum CircuitBreakerStateDb {
+  closed
+  open
+  half_open
+}
+
+model DeliveryTarget {
+  id                    String                 @id @default(cuid())
+  tenantId              String                 @map("tenant_id")
+  /// Events fan out only to targets of their own environment (null matches null).
+  projectId             String?                @map("project_id")
+  environmentId         String?                @map("environment_id")
+  name                  String
+  destinationUrl        String                 @map("destination_url")
+  active                Boolean                @default(true)
+  timeoutMs             Int                    @default(15000) @map("timeout_ms")
+  /// Per-target delivery rate (requests/second); null = platform default.
+  rateLimitPerSec       Float?                 @map("rate_limit_per_sec")
+  retryPolicyOverride   Json?                  @map("retry_policy_override")
+  /// AES-256-GCM envelope wrapping a JSON header map — never plaintext (spec §5: "Never expose secret headers").
+  headersCiphertext     Json?                  @map("headers_ciphertext")
+  circuitBreakerState   CircuitBreakerStateDb? @map("circuit_breaker_state")
+  circuitBreakerUpdated DateTime?              @map("circuit_breaker_updated_at")
+  createdAt             DateTime               @default(now()) @map("created_at")
+  updatedAt             DateTime               @updatedAt @map("updated_at")
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  outboxRecords    OutboxRecord[]
+  deliveryAttempts DeliveryAttempt[]
+  deadLetterEvents DeadLetterEvent[]
+
+  @@index([tenantId])
+  @@index([tenantId, active])
+  @@index([tenantId, environmentId, active])
+  @@index([tenantId, createdAt])
+  @@map("delivery_targets")
+}
+
+enum EventProcessingStatusDb {
+  received
+  queued
+  delivering
+  delivered
+  failed
+  dead_lettered
+}
+
+model Event {
+  id                String                  @id @default(cuid())
+  tenantId          String                  @map("tenant_id")
+  projectId         String?                 @map("project_id")
+  environmentId     String?                 @map("environment_id")
+  webhookSourceId   String                  @map("webhook_source_id")
+  provider          String
+  eventType         String                  @map("event_type")
+  externalEventId   String?                 @map("external_event_id")
+  idempotencyKey    String                  @map("idempotency_key")
+  /// AES-256-GCM envelope (EncryptionEnvelope JSON) wrapping the raw webhook body (spec §10).
+  payloadCiphertext Json                    @map("payload_ciphertext")
+  payloadMetadata   Json                    @map("payload_metadata")
+  payloadHash       String                  @map("payload_hash")
+  status            EventProcessingStatusDb @default(received)
+  receivedAt        DateTime                @map("received_at")
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  webhookSource WebhookSource     @relation(fields: [webhookSourceId], references: [id], onDelete: Restrict)
+  outboxRecords OutboxRecord[]
+  attempts      DeliveryAttempt[]
+  deadLetters   DeadLetterEvent[]
+
+  // Durable backstop for idempotent ingestion (spec §7/§16): Redis is the
+  // fast-path dedup check, this unique index is what makes it durable even
+  // if Redis is flushed/unavailable at read time.
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, status])
+  @@index([tenantId, environmentId, createdAt])
+  @@index([createdAt, id])
+  @@map("events")
+}
+
+enum DeliveryOriginDb {
+  ingest
+  replay
+  dlq_replay
+}
+
+enum OutboxStatusDb {
+  pending
+  published
+  failed
+}
+
+model OutboxRecord {
+  id          String           @id @default(cuid())
+  eventId     String           @map("event_id")
+  targetId    String           @map("target_id")
+  /// Why this row exists; lets the API fast path and the worker poller enqueue it identically.
+  origin      DeliveryOriginDb @default(ingest)
+  status      OutboxStatusDb   @default(pending)
+  attempts    Int              @default(0)
+  lastError   String?          @map("last_error")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  publishedAt DateTime?        @map("published_at")
+  /// Set by fetchPendingOutboxBatch's atomic claim (FOR UPDATE SKIP LOCKED)
+  /// so concurrent worker replicas don't hand the same row to two enqueue
+  /// attempts; cleared on release, and a stale claim past the timeout is
+  /// treated as unclaimed again so a crashed claimant can't strand a row.
+  claimedAt   DateTime?        @map("claimed_at")
+
+  event  Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  target DeliveryTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  // The outbox publisher polls WHERE status = 'pending' ORDER BY created_at
+  // (spec §16/ADR-009); this index makes that scan efficient instead of a
+  // full-table scan as the table grows.
+  @@index([status, createdAt])
+  @@index([eventId])
+  @@map("outbox_records")
+}
+
+enum DeliveryOutcomeDb {
+  success
+  retryable_failure
+  permanent_failure
+  ssrf_blocked
+  timeout
+}
+
+model DeliveryAttempt {
+  id              String            @id @default(cuid())
+  /// The attempt's tenant; every write sets it.
+  tenantId        String?           @map("tenant_id")
+  eventId         String            @map("event_id")
+  targetId        String            @map("target_id")
+  attemptNumber   Int               @map("attempt_number")
+  httpStatus      Int?              @map("http_status")
+  outcome         DeliveryOutcomeDb
+  latencyMs       Int               @map("latency_ms")
+  errorCategory   String?           @map("error_category")
+  errorCode       String?           @map("error_code")
+  /// Sanitized consumer response headers; failed attempts only.
+  responseHeaders Json?             @map("response_headers")
+  /// Consumer response body truncated to 4000 characters; failed attempts only.
+  responseBody    String?           @map("response_body") @db.Text
+  isReplay        Boolean           @default(false) @map("is_replay")
+  /// The delivery chain (outbox row) of the attempt; every write sets it.
+  outboxRecordId  String?           @map("outbox_record_id")
+  /// Request body bytes sent; every write sets it.
+  requestBytes    Int?              @map("request_bytes")
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  event  Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  target DeliveryTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, createdAt])
+  @@index([eventId, targetId])
+  @@index([tenantId, createdAt])
+  @@index([createdAt, id])
+  @@map("delivery_attempts")
+}
+
+model DeadLetterEvent {
+  id                String   @id @default(cuid())
+  tenantId          String   @map("tenant_id")
+  eventId           String   @map("event_id")
+  targetId          String   @map("target_id")
+  reason            String
+  attemptCount      Int      @map("attempt_count")
+  lastErrorCategory String?  @map("last_error_category")
+  lastAttemptId     String?  @map("last_attempt_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  event  Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  target DeliveryTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("dead_letter_events")
+}
+
+// ---------------------------------------------------------------------------
+// Control plane (ADR-018): projects, environments, API keys, audit. Organizations
+// are the tenant rows above; an extension keeps its own tables (ADR-027).
+// ---------------------------------------------------------------------------
+
+model Project {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  name           String
+  slug           String
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Tenant        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  environments Environment[]
+
+  @@unique([organizationId, slug])
+  @@map("projects")
+}
+
+enum EnvironmentTypeDb {
+  production
+  staging
+  development
+}
+
+model Environment {
+  id             String            @id @default(cuid())
+  organizationId String            @map("organization_id")
+  projectId      String            @map("project_id")
+  name           String
+  slug           String
+  type           EnvironmentTypeDb
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, slug])
+  @@index([organizationId])
+  @@map("environments")
+}
+
+model ApiKey {
+  id              String    @id @default(cuid())
+  organizationId  String    @map("organization_id")
+  projectId       String?   @map("project_id")
+  name            String
+  /// Public lookup handle embedded in the key.
+  keyPrefix       String    @unique @map("key_prefix")
+  /// SHA-256 hex of the full key; the key itself is shown once and never stored.
+  keyHash         String    @map("key_hash")
+  scopes          String[]
+  createdByUserId String?   @map("created_by_user_id")
+  lastUsedAt      DateTime? @map("last_used_at")
+  expiresAt       DateTime? @map("expires_at")
+  revokedAt       DateTime? @map("revoked_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  organization Tenant @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("api_keys")
+}
+
+enum AuditActorTypeDb {
+  user
+  api_key
+  operator
+  system
+  external
+}
+
+model AuditLog {
+  id             String           @id @default(cuid())
+  organizationId String?          @map("organization_id")
+  actorType      AuditActorTypeDb @map("actor_type")
+  actorId        String?          @map("actor_id")
+  actorLabel     String           @map("actor_label")
+  action         String
+  resourceType   String           @map("resource_type")
+  resourceId     String?          @map("resource_id")
+  ipAddress      String?          @map("ip_address")
+  requestId      String?          @map("request_id")
+  /// Sanitised metadata; never secrets.
+  metadata       Json?
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model ReplayRecord {
+  id                    String   @id @default(cuid())
+  originalEventId       String   @map("original_event_id")
+  targetId              String   @map("target_id")
+  initiatedBy           String   @map("initiated_by")
+  createdOutboxRecordId String   @map("created_outbox_record_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  @@index([originalEventId])
+  @@map("replay_records")
+}

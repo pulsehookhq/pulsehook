@@ -1,0 +1,9 @@
+BPOST /api/v1/webhooks/ingest/tenant-1 HTTP/1.1
+Host: gw.example.com
+Content-Type: application/json; charset=utf-8
+Transfer-Encoding: chunked
+
+1c
+{"id":"evt_1","type":"t.x"}
+0
+

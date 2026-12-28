@@ -1,0 +1,25 @@
+# Nightly PostgreSQL backup: dump, check, copy off the host (scripts/backup-postgres.sh).
+# Started by pulsehook-backup.timer. Install (paths assume the checkout is /opt/pulsehook):
+#
+#   sudo install -d -m 700 /etc/pulsehook
+#   sudo install -m 600 deploy/backup/backup.env.example /etc/pulsehook/backup.env   # then edit it
+#   sudo cp deploy/backup/pulsehook-*.service deploy/backup/pulsehook-*.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pulsehook-backup.timer pulsehook-restore-check.timer
+#
+# Run once now: sudo systemctl start pulsehook-backup.service
+# Logs:         journalctl -u pulsehook-backup.service
+[Unit]
+Description=PulseHook PostgreSQL backup
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# A user in the docker group that can read /opt/pulsehook/.env; root if none.
+# User=pulsehook
+WorkingDirectory=/opt/pulsehook
+EnvironmentFile=/etc/pulsehook/backup.env
+ExecStart=/opt/pulsehook/scripts/backup-postgres.sh
+Nice=10
+IOSchedulingClass=idle

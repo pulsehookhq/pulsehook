@@ -1,0 +1,235 @@
+# PulseHook local / reference deployment.
+#
+#   ./scripts/generate-dev-env.sh   # writes .env with random secrets (never committed)
+#   docker compose up -d --build
+#
+# Secrets are required via ${VAR:?} — compose refuses to start without them
+# rather than falling back to insecure defaults.
+#
+# Networks:
+#   data  internal-only: datastores are unreachable from outside and have no egress.
+#   app   api / worker / dashboard / demo echo consumer; the worker's egress for deliveries.
+#
+# The api container runs the C++ ingress with io_uring when the kernel and
+# seccomp profile allow it. docker/seccomp-io-uring.json is Docker's default
+# profile (moby v27.3.1) plus io_uring_setup/enter/register, applied to the api
+# service only. Set API_SECCOMP_PROFILE=builtin to keep Docker's default
+# profile: io_uring is then denied (EPERM) and the ingress falls back to epoll.
+
+x-app-env: &app-env
+  # production by default. scripts/generate-dev-env.sh sets NODE_ENV=development
+  # + DELIVERY_ALLOW_HTTP=true ONLY so the plain-HTTP demo echo consumer works;
+  # config refuses DELIVERY_ALLOW_HTTP under NODE_ENV=production.
+  NODE_ENV: ${NODE_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: ${DATABASE_URL:-postgresql://pulsehook:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/pulsehook}
+  REDIS_URL: redis://redis:6379
+  ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY must be set (run scripts/generate-dev-env.sh)}
+  API_KEYS_JSON: ${API_KEYS_JSON:-{}}
+  ENCRYPTION_KEY_ID_CURRENT: ${ENCRYPTION_KEY_ID_CURRENT:-key-1}
+  ENCRYPTION_KEY_CURRENT: ${ENCRYPTION_KEY_CURRENT:?ENCRYPTION_KEY_CURRENT must be set}
+  ENCRYPTION_KEYS_JSON: ${ENCRYPTION_KEYS_JSON:-{}}
+  # Production posture: HTTPS-only delivery. The demo echo consumer is plain
+  # HTTP on a private IP, so it is opened narrowly: exactly one /32 via the
+  # operator allowlist; every other private/metadata address stays blocked.
+  DELIVERY_ALLOW_HTTP: ${DELIVERY_ALLOW_HTTP:-false}
+  DELIVERY_PRIVATE_NETWORK_ALLOWLIST: ${DELIVERY_PRIVATE_NETWORK_ALLOWLIST:-172.29.0.100/32}
+  MAX_PAYLOAD_BYTES: ${MAX_PAYLOAD_BYTES:-1048576}
+  RETRY_MAX_ATTEMPTS: ${RETRY_MAX_ATTEMPTS:-8}
+  RETRY_BASE_DELAY_MS: ${RETRY_BASE_DELAY_MS:-1000}
+  RETRY_MAX_DELAY_MS: ${RETRY_MAX_DELAY_MS:-300000}
+  CB_FAILURE_THRESHOLD: ${CB_FAILURE_THRESHOLD:-5}
+  CB_OPEN_DURATION_MS: ${CB_OPEN_DURATION_MS:-30000}
+  RATE_LIMIT_INGEST_CAPACITY: ${RATE_LIMIT_INGEST_CAPACITY:-100}
+  RATE_LIMIT_INGEST_REFILL_PER_SEC: ${RATE_LIMIT_INGEST_REFILL_PER_SEC:-50}
+  RATE_LIMIT_DELIVERY_CAPACITY: ${RATE_LIMIT_DELIVERY_CAPACITY:-20}
+  RATE_LIMIT_DELIVERY_REFILL_PER_SEC: ${RATE_LIMIT_DELIVERY_REFILL_PER_SEC:-10}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+  SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+  ELASTICSEARCH_ENABLED: ${ELASTICSEARCH_ENABLED:-true}
+  ELASTICSEARCH_URL: http://elasticsearch:9200
+  METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
+  METRICS_ALLOW_UNAUTHENTICATED: ${METRICS_ALLOW_UNAUTHENTICATED:-false}
+  SOURCE_CACHE_TTL_MS: ${SOURCE_CACHE_TTL_MS:-5000}
+  DELIVERY_KEEP_ALIVE: ${DELIVERY_KEEP_ALIVE:-true}
+  POLICY_CACHE_TTL_SECONDS: ${POLICY_CACHE_TTL_SECONDS:-30}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pulsehook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: pulsehook
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulsehook -d pulsehook"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy: { resources: { limits: { memory: 512m } } }
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    # Single-node replica set: the Mongo adapter's transactional outbox needs
+    # multi-document transactions, which standalone mongod does not support.
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes: [mongodata:/data/db]
+    networks: [data]
+    healthcheck:
+      # Initiates the replica set on first run; reports healthy once PRIMARY.
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval "try { rs.status().myState === 1 ? quit(0) : quit(1) } catch (e) {
+          rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}); quit(1) }"
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    deploy: { resources: { limits: { memory: 768m } } }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # noeviction is required by BullMQ (evicting queue keys would lose jobs);
+    # AOF persistence so a Redis restart does not drop queued jobs or breaker state.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.2
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [esdata:/usr/share/elasticsearch/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+    deploy: { resources: { limits: { memory: 1g } } }
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.2
+    profiles: [kibana]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports: ["127.0.0.1:5601:5601"]
+    networks: [data, app]
+    depends_on: { elasticsearch: { condition: service_healthy } }
+
+  migrate:
+    build: { context: ., target: migrate }
+    image: pulsehook/migrate:local
+    environment:
+      DATABASE_URL: postgresql://pulsehook:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/pulsehook
+    networks: [data]
+    restart: "no"
+    depends_on: { postgres: { condition: service_healthy } }
+
+  api:
+    build: { context: ., target: api }
+    image: pulsehook/api:local
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: *app-env
+      PORT: 3000
+      SERVICE_NAME: pulsehook
+      INGRESS_MODE: ${INGRESS_MODE:-native}
+      INGRESS_PORT: 8080
+      INGRESS_IO_BACKEND: ${INGRESS_IO_BACKEND:-auto}
+      INGRESS_THREADS: ${INGRESS_THREADS:-1}
+      INGRESS_BODY_MODE: ${INGRESS_BODY_MODE:-copy}
+      # Hops whose X-Forwarded-For the API believes (empty: none). See .env.example.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+    ports:
+      - "${API_PORT:-3000}:3000"
+      - "${INGRESS_PORT:-8080}:8080"
+    security_opt:
+      - seccomp:${API_SECCOMP_PROFILE:-./docker/seccomp-io-uring.json}
+    networks: [data, app]
+    # Ordering is a convenience only; the API itself retries DB/Redis with
+    # bounded backoff and reports /ready=503 until dependencies answer.
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    deploy: { resources: { limits: { memory: 512m } } }
+
+  worker:
+    build: { context: ., target: worker }
+    image: pulsehook/worker:local
+    restart: unless-stopped
+    init: true
+    # Give in-flight deliveries time to finish on `docker compose stop`.
+    stop_grace_period: 45s
+    environment:
+      <<: *app-env
+      SERVICE_NAME: pulsehook
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-10}
+      WORKER_HEALTH_PORT: 9464
+      WORKER_SHUTDOWN_TIMEOUT_MS: 30000
+    networks: [data, app]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    deploy: { resources: { limits: { memory: 512m } } }
+
+  dashboard:
+    build: { context: ., target: dashboard }
+    image: pulsehook/dashboard:local
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PULSEHOOK_API_URL: http://api:3000
+      PULSEHOOK_PUBLIC_API_URL: ${PULSEHOOK_PUBLIC_API_URL:-http://localhost:3000}
+      DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:?DASHBOARD_SESSION_SECRET must be set}
+    ports: ["${DASHBOARD_PORT:-3001}:3001"]
+    networks: [app]
+    depends_on: { api: { condition: service_healthy } }
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  # Demo downstream consumer for local verification (not part of a real deployment).
+  echo:
+    image: node:22.23.2-alpine
+    restart: unless-stopped
+    command: ["node", "/srv/echo-server.mjs"]
+    volumes: ["./docker/echo-server.mjs:/srv/echo-server.mjs:ro"]
+    networks:
+      app: { ipv4_address: "${ECHO_IP:-172.29.0.100}" }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  data:
+    internal: true
+  # APP_SUBNET / ECHO_IP (with DELIVERY_PRIVATE_NETWORK_ALLOWLIST and a
+  # distinct COMPOSE_PROJECT_NAME and ports) let a second stack run beside
+  # this one, e.g. to verify MongoDB mode; see docs/operations.md.
+  app:
+    ipam:
+      config:
+        - subnet: "${APP_SUBNET:-172.29.0.0/24}"
+
+volumes:
+  pgdata:
+  mongodata:
+  redisdata:
+  esdata:

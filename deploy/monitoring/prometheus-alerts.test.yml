@@ -1,0 +1,116 @@
+rule_files:
+  - prometheus-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="pulsehook-api", instance="api:3000"}'
+        values: "1+0x2 0+0x10"
+      - series: 'pulsehook_ingress_requests_total{result="overloaded"}'
+        values: "0+10x15"
+      - series: 'pulsehook_ingress_requests_total{result="ok"}'
+        values: "0+100x15"
+      - series: "pulsehook_outbox_publish_failures_total"
+        values: "0+0x15"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: PulseHookTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: pulsehook-api
+              instance: "api:3000"
+            exp_annotations:
+              summary: "pulsehook-api api:3000 cannot be scraped"
+              description: "The process is down, or /metrics refuses the token. The API and worker /ready endpoints show which dependency is failing."
+      - eval_time: 5m
+        alertname: PulseHookIngressOverloaded
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The native ingress is shedding load with 503"
+              description: "INGRESS_MAX_INFLIGHT is reached: the database or Redis is the bottleneck, or traffic exceeds capacity."
+      - eval_time: 10m
+        alertname: PulseHookOutboxPublishFailing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'pulsehook_worker_jobs_total{job_name="event.outbox-publish", result="ok"}'
+        values: "5+0x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: PulseHookOutboxPublisherStalled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The outbox publish job has not run in 10 minutes"
+              description: "No worker is running the scheduler, or Redis is unreachable from the workers."
+
+  # Backups: a nightly run keeps the metric fresh; one that stops is noticed.
+  - interval: 1m
+    input_series:
+      - series: "pulsehook_backup_last_success_timestamp_seconds"
+        values: "0+60x1800"
+    alert_rule_test:
+      - eval_time: 29h
+        alertname: PulseHookBackupStale
+        exp_alerts: []
+      - eval_time: 29h
+        alertname: PulseHookBackupMissing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: "pulsehook_backup_last_success_timestamp_seconds"
+        values: "0+0x1800"
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: PulseHookBackupStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: PulseHookBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No complete backup in the last 26 hours"
+              description: "The nightly dump, its check or the off-host copy failed. journalctl -u pulsehook-backup.service shows which."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node"}'
+        values: "1+0x1800"
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: PulseHookBackupMissing
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: PulseHookBackupMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No backup has been recorded"
+              description: "The backup timer never completed a run, or node_exporter does not read BACKUP_METRICS_FILE."
+
+  - interval: 5m
+    input_series:
+      - series: "pulsehook_restore_check_last_success_timestamp_seconds"
+        values: "0+0x11000"
+    alert_rule_test:
+      - eval_time: 34d
+        alertname: PulseHookRestoreCheckStale
+        exp_alerts: []
+      - eval_time: 36d
+        alertname: PulseHookRestoreCheckStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No restore check has passed in 35 days"
+              description: "The newest backup has not been proven to restore and decrypt. journalctl -u pulsehook-restore-check.service shows why."

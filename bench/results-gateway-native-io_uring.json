@@ -1,0 +1,99 @@
+{
+  "meta": {
+    "label": "native-io_uring",
+    "ingress": {
+      "mode": "native",
+      "backend": "io_uring",
+      "port": 8080,
+      "threads": 1,
+      "state": "running",
+      "inflight": 0,
+      "bufferBytesUsed": 0,
+      "bufferBytesLimit": 67108864,
+      "connectionsActive": 0,
+      "requestsTotal": 9310,
+      "requestsDispatched": 8420,
+      "overloaded": 888,
+      "appTimeouts": 0,
+      "parseErrors": {
+        "framing": 0,
+        "smuggling": 0,
+        "limit": 0,
+        "timeout": 0,
+        "json": 0,
+        "contentType": 0,
+        "route": 0
+      }
+    },
+    "database": "postgresql",
+    "bytes": 1024,
+    "seconds": 30,
+    "date": "2026-09-18T14:03:19.784Z"
+  },
+  "open": {
+    "generator": "open-loop",
+    "target_rate": 20,
+    "achieved_rate": 20.014397589740337,
+    "statuses": {
+      "202": 600
+    },
+    "samples": 600,
+    "p50_ms": 28.639231,
+    "p95_ms": 48.791551,
+    "p99_ms": 59.572223,
+    "p999_ms": 74.711039,
+    "max_ms": 83.296255
+  },
+  "closed": {
+    "generator": "closed-loop",
+    "conns": 16,
+    "achieved_rate": 68.70065995765626,
+    "statuses": {
+      "202": 2070
+    },
+    "samples": 2070,
+    "p50_ms": 221.249535,
+    "p95_ms": 361.234431,
+    "p99_ms": 440.926207,
+    "p999_ms": 527.171583,
+    "max_ms": 609.222655
+  },
+  "stages": {
+    "lookup": {
+      "count": 2670,
+      "mean_ms": 33.4156741434448,
+      "p50_ms_est": 33.46441947565543,
+      "p99_ms_est": 154.6428571428578
+    },
+    "verify": {
+      "count": 2670,
+      "mean_ms": 7.156194014231666,
+      "p50_ms_est": 6.653734238603298,
+      "p99_ms_est": 35.05813953488383
+    },
+    "idempotency": {
+      "count": 2670,
+      "mean_ms": 6.176281228839473,
+      "p50_ms_est": 4.450389105058366,
+      "p99_ms_est": 38.01282051282064
+    },
+    "encrypt": {
+      "count": 2670,
+      "mean_ms": 6.302679395131096,
+      "p50_ms_est": 5.767676767676768,
+      "p99_ms_est": 38.65000000000009
+    },
+    "persist": {
+      "count": 2670,
+      "mean_ms": 52.372336017973055,
+      "p50_ms_est": 51.75438596491228,
+      "p99_ms_est": 231.40000000000015
+    },
+    "enqueue": {
+      "count": 2670,
+      "mean_ms": 24.589047412359918,
+      "p50_ms_est": 22.457337883959045,
+      "p99_ms_est": 94.66867469879526
+    }
+  }
+}

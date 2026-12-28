@@ -1,0 +1,7 @@
+CGET /healthz HTTP/1.1
+Host: gw
+
+GET /healthz HTTP/1.1
+Host: gw
+Connection: close
+

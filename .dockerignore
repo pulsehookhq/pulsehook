@@ -1,0 +1,25 @@
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+packages/crypto-rust/target
+# Host-built C++ ingress trees (sanitizer/bench presets, cmake-js cache with
+# host paths); the image compiles the addon from source.
+packages/ingress-cpp/build
+.tools
+packages/crypto-rust/*.node
+packages/crypto-rust/binding.js
+packages/crypto-rust/binding.d.ts
+packages/storage/generated
+.git
+.env
+.env.*
+!.env.example
+*.log
+
+# Claude Code local-only files never enter an image build context.
+CLAUDE.md
+CLAUDE.local.md
+.claude

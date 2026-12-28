@@ -1,0 +1,5 @@
+IGET /api/v1/webhooks/ingest/t1 HTTP/1.1
+Host: gw
+Upgrade: websocket
+Connection: Upgrade
+

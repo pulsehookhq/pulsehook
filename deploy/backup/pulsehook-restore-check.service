@@ -1,0 +1,20 @@
+# Monthly proof that the newest backup restores and decrypts with the configured
+# keys (scripts/restore-check.sh latest). Started by pulsehook-restore-check.timer;
+# installed with pulsehook-backup.service (see its header). Needs about as much
+# free disk as the live database for the scratch copy.
+#
+# Run once now: sudo systemctl start pulsehook-restore-check.service
+# Logs:         journalctl -u pulsehook-restore-check.service
+[Unit]
+Description=PulseHook restore check of the newest backup
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# User=pulsehook
+WorkingDirectory=/opt/pulsehook
+EnvironmentFile=/etc/pulsehook/backup.env
+ExecStart=/opt/pulsehook/scripts/restore-check.sh latest
+Nice=10
+IOSchedulingClass=idle

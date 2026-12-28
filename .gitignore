@@ -1,0 +1,31 @@
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+*.log
+.env
+.env.local
+.env.*.local
+.turbo/
+.DS_Store
+*.tsbuildinfo
+target/
+*.node
+packages/crypto-rust/index.*.node
+packages/crypto-rust/binding.js
+packages/crypto-rust/binding.d.ts
+prisma/postgres/generated/
+packages/storage/generated/
+.pnpm-store/
+.tools/
+backups/
+
+# Claude Code — local-only engineering memory and settings. Never commit.
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Local scratch scripts (e.g. test webhook receivers). Never commit.
+local/

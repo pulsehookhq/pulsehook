@@ -1,0 +1,90 @@
+name: Fuzz (nightly)
+
+# The per-push CI fuzz job runs each target for four minutes. This one runs them for much longer, every night, on the
+# default branch, and keeps growing the same corpus (the cache below is shared with the CI job through the
+# `fuzz-corpus-` key prefix, so pull requests start from what the nightly run learned).
+#
+# A stand-in for continuous fuzzing services such as OSS-Fuzz, which need a public project: this needs nothing but
+# the repository's own runners.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds to fuzz each target"
+        required: false
+        default: "1800"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: fuzz-nightly
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: libFuzzer (HTTP framing, JSON inspection), long run
+    # Pinned so the clang/libFuzzer packages below exist (clang 18 on 24.04).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      FUZZ_SECONDS: ${{ github.event.inputs.seconds || '1800' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain (clang, libFuzzer runtime, cmake, ninja)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev cmake ninja-build
+
+      - name: Restore fuzz corpus
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: packages/ingress-cpp/build/fuzz/corpus
+          key: fuzz-corpus-nightly-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-nightly-
+            fuzz-corpus-
+
+      - name: Build fuzz targets (libFuzzer + ASan + UBSan)
+        working-directory: packages/ingress-cpp
+        run: |
+          cmake --preset fuzz
+          cmake --build --preset fuzz
+
+      - name: Fuzz the HTTP request path (framing, smuggling rules, limits, routing)
+        working-directory: packages/ingress-cpp
+        run: |
+          mkdir -p build/fuzz/corpus/http build/fuzz/artifacts
+          ./build/fuzz/http_request_fuzz -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 \
+            -dict=fuzz/http.dict -artifact_prefix=build/fuzz/artifacts/ -print_final_stats=1 \
+            build/fuzz/corpus/http fuzz/corpus/http
+
+      - name: Fuzz the JSON inspector
+        working-directory: packages/ingress-cpp
+        run: |
+          mkdir -p build/fuzz/corpus/json build/fuzz/artifacts
+          ./build/fuzz/json_inspector_fuzz -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 \
+            -artifact_prefix=build/fuzz/artifacts/ -print_final_stats=1 \
+            build/fuzz/corpus/json fuzz/corpus/json
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-artifacts-${{ github.run_id }}
+          path: packages/ingress-cpp/build/fuzz/artifacts/
+          if-no-files-found: ignore
+
+      # A crash found at night should not wait for someone to look at the Actions tab.
+      - name: Open an issue for the failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "Nightly fuzzing found a failure ($(date -u +%Y-%m-%d))" \
+            --body "The nightly libFuzzer run failed. The crashing input is in the \`fuzz-artifacts-${{ github.run_id }}\` artifact of ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Reproduce with \`./build/fuzz/<target> <artifact file>\` after \`cmake --preset fuzz && cmake --build --preset fuzz\` in \`packages/ingress-cpp\`."

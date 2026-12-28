@@ -1,0 +1,9 @@
+# Secret scan of the tracked tree (gitleaks, the `secrets` CI job): the default rules, minus deliberate test fixtures.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The fake webhook secret that the log-redaction test proves is masked"
+condition = "AND"
+paths = ['''(^|/)packages/observability/src/observability\.test\.ts$''']
+regexes = ['''^whsec_live_123$''']

@@ -1,0 +1,43 @@
+{
+  "name": "@pulsehook/crypto-rust",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "napi": {
+    "binaryName": "pulsehook-crypto-rust",
+    "targets": []
+  },
+  "files": [
+    "dist",
+    "binding.js",
+    "binding.d.ts",
+    "*.node"
+  ],
+  "scripts": {
+    "build:rust": "napi build --platform --release --js binding.js --dts binding.d.ts",
+    "build:rust:debug": "napi build --platform --js binding.js --dts binding.d.ts",
+    "build:ts": "tsc -p tsconfig.build.json",
+    "build": "pnpm run build:rust && pnpm run build:ts",
+    "test:cargo": "cargo test",
+    "test:unit": "node scripts/smoke-test.cjs && vitest run",
+    "test": "pnpm run test:cargo && pnpm run test:unit",
+    "clean": "rm -rf dist target binding.js binding.d.ts *.node *.tsbuildinfo",
+    "lint": "eslint src --ext .ts --max-warnings 0",
+    "typecheck": "tsc -p tsconfig.json",
+    "clippy": "cargo clippy --all-targets -- -D warnings"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^2.18.4",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.5.4",
+    "vitest": "^2.1.1"
+  }
+}

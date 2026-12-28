@@ -1,0 +1,78 @@
+# Production overrides for a single host, on top of docker-compose.yml.
+# Requires Docker Compose v2.24+ (!override / !reset). Usage, with .env written
+# by hand (see the deployment guide), never by scripts/generate-dev-env.sh:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+#   docker compose pull && docker compose up -d
+#
+# What changes from the local stack:
+#   - published images (PULSEHOOK_TAG) instead of local builds;
+#   - production mode, Swagger off, Elasticsearch off, no demo consumer allow-listed;
+#   - Redis requires a password;
+#   - the API, ingress and dashboard listen on 127.0.0.1 only, for a TLS proxy on
+#     this host (deploy/Caddyfile.example);
+#   - the demo consumer, MongoDB, Elasticsearch and Kibana do not start (profile "local").
+
+x-prod-env: &prod-env
+  NODE_ENV: production
+  SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+  ELASTICSEARCH_ENABLED: ${ELASTICSEARCH_ENABLED:-false}
+  DELIVERY_PRIVATE_NETWORK_ALLOWLIST: ${DELIVERY_PRIVATE_NETWORK_ALLOWLIST:-}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
+
+services:
+  redis:
+    command: !override
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 768mb
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    healthcheck:
+      test: !override ["CMD-SHELL", 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    deploy: { resources: { limits: { memory: 1g } } }
+
+  migrate:
+    image: ghcr.io/${PULSEHOOK_IMAGE_OWNER:-pulsehookhq}/pulsehook-migrate:${PULSEHOOK_TAG:?PULSEHOOK_TAG must be set}
+    build: !reset null
+
+  api:
+    image: ghcr.io/${PULSEHOOK_IMAGE_OWNER:-pulsehookhq}/pulsehook-api:${PULSEHOOK_TAG:?PULSEHOOK_TAG must be set}
+    build: !reset null
+    environment:
+      <<: *prod-env
+      # The TLS proxy on the host and the console reach the API from private addresses; believe the client they report.
+      TRUST_PROXY: ${TRUST_PROXY:-uniquelocal}
+    ports: !override
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+      - "127.0.0.1:${INGRESS_PORT:-8080}:8080"
+
+  worker:
+    image: ghcr.io/${PULSEHOOK_IMAGE_OWNER:-pulsehookhq}/pulsehook-worker:${PULSEHOOK_TAG:?PULSEHOOK_TAG must be set}
+    build: !reset null
+    environment:
+      <<: *prod-env
+
+  dashboard:
+    image: ghcr.io/${PULSEHOOK_IMAGE_OWNER:-pulsehookhq}/pulsehook-dashboard:${PULSEHOOK_TAG:?PULSEHOOK_TAG must be set}
+    build: !reset null
+    ports: !override
+      - "127.0.0.1:${DASHBOARD_PORT:-3001}:3001"
+
+  echo:
+    profiles: [local]
+
+  mongo:
+    profiles: [local]
+
+  elasticsearch:
+    profiles: [local]
+
+  kibana:
+    profiles: [local]

@@ -1,0 +1,17 @@
+PulseHook
+Copyright 2026 The PulseHook Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The native ingress (packages/ingress-cpp) is built with third-party
+components that are downloaded at build time, pinned by version and SHA-256
+in packages/ingress-cpp/cmake/Dependencies.cmake, and distributed in built
+artifacts under their own licences:
+
+  - llhttp      https://github.com/nodejs/llhttp      MIT License
+  - simdjson    https://github.com/simdjson/simdjson  Apache License 2.0 or MIT License
+  - liburing    https://github.com/axboe/liburing     MIT License (or LGPL-2.1, GPL-2.0 with exceptions)
+  - doctest     https://github.com/doctest/doctest    MIT License (tests only, not distributed)
+
+JavaScript, TypeScript and Rust dependencies are listed in pnpm-lock.yaml and
+packages/crypto-rust/Cargo.lock and carry their own licences.

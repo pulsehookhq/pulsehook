@@ -41,7 +41,7 @@
     "@testcontainers/redis": "^10.13.1",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.11.10",
-    "mongodb": "^6.9.0",
+    "mongodb": "^7.9.0",
     "pg": "^8.13.0",
     "typescript": "^5.5.4",
     "vitest": "^2.1.1"

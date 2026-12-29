@@ -6,6 +6,8 @@ To release: move the entries under _Unreleased_ into a new `## [X.Y.Z] - YYYY-MM
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 ### Added
 
 - Webhook ingress in C++ (io_uring with an epoll fallback, llhttp in strict mode, simdjson validation) running inside the API process as a Node-API addon.
